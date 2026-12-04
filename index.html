@@ -104,6 +104,8 @@
     .btn-save { flex: 1; height: 48px; background: var(--green); color: #fff; border: none; border-radius: 12px; font-size: 15px; font-weight: 600; cursor: pointer; }
     .btn-del { height: 48px; padding: 0 20px; background: var(--red-light); color: var(--red); border: none; border-radius: 12px; font-size: 15px; font-weight: 600; cursor: pointer; }
 
+    .btn-copy { flex: 1; height: 48px; background: var(--green-light); color: var(--green-dark); border: none; border-radius: 12px; font-size: 15px; font-weight: 600; cursor: pointer; }
+
     /* Warning modal */
     .warn-modal { background: var(--card); border-radius: var(--radius); padding: 20px; width: calc(100% - 40px); max-width: 360px; margin: auto; }
     .warn-modal-icon { font-size: 36px; text-align: center; margin-bottom: 8px; }
@@ -168,7 +170,7 @@
     <button class="add-btn" onclick="addEntry()">記帳 ＋</button>
   </div>
   <div style="font-size:13px;color:var(--text2);margin-bottom:4px;font-weight:500">本月最近記錄</div>
-  <div class="tap-hint">點記錄可以修改</div>
+  <div class="tap-hint">點記錄可以修改或複製</div>
   <div id="quick-log"></div>
 </div>
 
@@ -186,7 +188,7 @@
     <label>到</label><input type="date" id="filter-to" onchange="renderLog()" />
   </div>
   <div id="log-total-bar" class="log-total-bar" style="display:none">篩選共花費：<span id="log-total-amt">0</span></div>
-  <div class="tap-hint">點記錄可以修改</div>
+  <div class="tap-hint">點記錄可以修改或複製</div>
   <div id="full-log"></div>
 </div>
 
@@ -203,7 +205,21 @@
     <div class="field"><label>備註</label><input type="text" id="edit-note" /></div>
     <div class="modal-actions">
       <button class="btn-del" onclick="deleteEditing()">刪除</button>
+      <button class="btn-copy" onclick="openCopy()">複製</button>
       <button class="btn-save" onclick="saveEdit()">儲存</button>
+    </div>
+  </div>
+</div>
+
+<!-- Copy Modal -->
+<div class="modal-overlay" id="copy-modal" style="display:none;z-index:110" onclick="if(event.target===this) closeCopy()">
+  <div class="modal">
+    <div class="modal-title">複製記錄 <button class="modal-close" onclick="closeCopy()">×</button></div>
+    <div id="copy-summary" style="font-size:14px;margin-bottom:12px;color:var(--text2)"></div>
+    <div class="field"><label>複製到哪一天？</label><input type="date" id="copy-date" /></div>
+    <div class="modal-actions">
+      <button class="btn-cancel" onclick="closeCopy()">取消</button>
+      <button class="btn-save" onclick="confirmCopy()">確認複製</button>
     </div>
   </div>
 </div>
@@ -280,7 +296,7 @@ function renderBudget() {
     const p=c.budget>0?Math.min(100,Math.round(sp/c.budget*100)):0;
     const col=p>=90?'#E24B4A':p>=70?'#EF9F27':'#1D9E75';
     const cls=p>=90?'danger':p>=70?'warn':'ok';
-    const catEntries=monthEntries().filter(e=>e.cat===c.name).slice().reverse();
+    const catEntries=newestFirst(monthEntries().filter(e=>e.cat===c.name));
     const detailHTML=catEntries.length>0
       ? catEntries.map(e=>`<div class="cat-detail-item" onclick="event.stopPropagation();openEdit('${e.id}')">
           <div class="cat-detail-left">
@@ -316,6 +332,15 @@ function toggleCatDetail(detailId, arrowId) {
   a.classList.toggle('open');
 }
 
+function entryDate(e) {
+  if(e.fullDate) return e.fullDate;
+  const [y,m]=String(e.month||'').split('-');
+  const [,d]=String(e.date||'').split('/');
+  return y && m && d ? `${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}` : '';
+}
+function newestFirst(list) {
+  return list.slice().reverse().sort((a,b)=>entryDate(b).localeCompare(entryDate(a)));
+}
 function dispDate(e) {
   if(!e.fullDate) return e.date||'';
   const p=e.fullDate.split('-');
@@ -336,17 +361,17 @@ function renderLog() {
   const fc=document.getElementById('filter-cat').value;
   const ff=document.getElementById('filter-from').value;
   const ft=document.getElementById('filter-to').value;
-  let me=monthEntries().slice().reverse();
+  let me=newestFirst(monthEntries());
   if(fc) me=me.filter(e=>e.cat===fc);
-  if(ff) me=me.filter(e=>(e.fullDate||'9999')>=ff);
-  if(ft) me=me.filter(e=>(e.fullDate||'0000')<=ft);
+  if(ff) me=me.filter(e=>(entryDate(e)||'9999')>=ff);
+  if(ft) me=me.filter(e=>(entryDate(e)||'0000')<=ft);
   document.getElementById('full-log').innerHTML=me.length?me.map(logItemHTML).join(''):'<div class="empty">沒有符合的記錄</div>';
   const bar=document.getElementById('log-total-bar');
   if(me.length>0){bar.style.display='flex';document.getElementById('log-total-amt').textContent=fmt(me.reduce((s,e)=>s+e.amt,0));}
   else bar.style.display='none';
 }
 function renderQuickLog() {
-  const me=monthEntries().slice().reverse().slice(0,5);
+  const me=newestFirst(monthEntries()).slice(0,5);
   document.getElementById('quick-log').innerHTML=me.length?me.map(logItemHTML).join(''):'<div class="empty" style="padding:20px 0">尚無記錄，記一筆吧！</div>';
 }
 function buildSelect() {
@@ -466,6 +491,31 @@ function saveEdit() {
     month:mkey(parseInt(parts[0]),parseInt(parts[1]))
   };
   save(); closeEdit(); showToast('已更新！'); render();
+}
+function openCopy() {
+  const e=entries.find(x=>x.id===editingId);
+  if(!e) return;
+  document.getElementById('copy-summary').textContent=`${e.cat} · ${fmt(e.amt)}${e.note?' · '+e.note:''}`;
+  document.getElementById('copy-date').value=todayStr();
+  document.getElementById('copy-modal').style.display='flex';
+}
+function closeCopy() { document.getElementById('copy-modal').style.display='none'; }
+function confirmCopy() {
+  const e=entries.find(x=>x.id===editingId);
+  if(!e) {closeCopy();return;}
+  const dateVal=document.getElementById('copy-date').value;
+  if(!dateVal){showToast('請選擇日期！');return;}
+  const [y,m,d]=dateVal.split('-').map(Number);
+  const month=mkey(y,m);
+  const budget=cats.find(c=>c.name===e.cat)?.budget||0;
+  const spent=entries.filter(x=>x.month===month && x.cat===e.cat).reduce((sum,x)=>sum+x.amt,0)+e.amt;
+  if(budget>0 && Math.round(spent/budget*100)>=90 && !confirm(`「${e.cat}」複製後將使用 ${Math.round(spent/budget*100)}% 預算，確定複製？`)) return;
+  let id=Date.now();
+  while(entries.some(x=>x.id===String(id))) id++;
+  entries.push({...e,id:String(id),fullDate:dateVal,date:`${m}/${d}`,month});
+  save(); closeCopy(); closeEdit();
+  viewYear=y; viewMonth=m;
+  render(); showToast(`已複製至 ${m}/${d}`);
 }
 function deleteEditing() {
   if(!confirm('確定刪除這筆記錄？')) return;
